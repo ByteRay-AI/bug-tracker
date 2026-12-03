@@ -2,14 +2,16 @@
 """Verify a production build in output/ against the advisory sources.
 
 Run after `pelican content --settings publishconf.py`. Checks that every
-advisory was generated, that the home-page numbers match the sources, and that
-every URL in the build uses the canonical origin.
+advisory was generated, that the home-page numbers match the sources, that
+every URL in the build uses the canonical origin, and that every page points at
+a link preview card that exists and that the sharing platforms will accept.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import struct
 import sys
 import xml.etree.ElementTree as ElementTree
 from html.parser import HTMLParser
@@ -24,13 +26,19 @@ RETIRED_HOSTS = ("pop.argus-systems.ai",)
 ATOM = "{http://www.w3.org/2005/Atom}"
 MAX_REPORTED_ERRORS = 40
 
+# Link preview cards, drawn by plugins/social_cards.py into output/social/.
+CARD_SIZE = (1200, 630)
+CARD_MAX_BYTES = 300_000
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
 
 class PageParser(HTMLParser):
-    """Collect canonical links and data-stat / data-count values from one page."""
+    """Collect canonical links, Open Graph tags and data-stat / data-count values."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.canonicals: list[str] = []
+        self.open_graph: dict[str, list[str]] = {}
         self.markers: dict[tuple[str, str], list[str]] = {}
         self._marker: tuple[str, str] | None = None
         self._text: list[str] = []
@@ -39,6 +47,10 @@ class PageParser(HTMLParser):
         attributes = {name: value or "" for name, value in attrs}
         if tag == "link" and "canonical" in attributes.get("rel", "").lower().split():
             self.canonicals.append(attributes.get("href", ""))
+        if tag == "meta" and attributes.get("property", "").startswith("og:"):
+            self.open_graph.setdefault(attributes["property"], []).append(
+                attributes.get("content", "")
+            )
         for name in ("data-stat", "data-count"):
             if attributes.get(name):
                 self._marker = (name, attributes[name])
@@ -63,6 +75,21 @@ def parse_page(path: Path) -> PageParser:
 
 def page_url(siteurl: str, relative: str) -> str:
     return f"{siteurl}/" if relative == "index.html" else f"{siteurl}/{relative}"
+
+
+def card_problem(path: Path) -> str | None:
+    """Say what is wrong with a link preview card, or None if it is fine."""
+    if not path.is_file():
+        return "file is missing"
+    data = path.read_bytes()
+    if data[:8] != PNG_SIGNATURE or data[12:16] != b"IHDR":
+        return "not a PNG file"
+    size = struct.unpack(">II", data[16:24])
+    if size != CARD_SIZE:
+        return f"is {size[0]}x{size[1]}, expected {CARD_SIZE[0]}x{CARD_SIZE[1]}"
+    if len(data) > CARD_MAX_BYTES:
+        return f"is {len(data)} bytes, over the {CARD_MAX_BYTES} byte limit"
+    return None
 
 
 def verify(output: Path, siteurl: str) -> tuple[list[str], str]:
@@ -101,6 +128,7 @@ def verify(output: Path, siteurl: str) -> tuple[list[str], str]:
     }
     index_pages = sorted(output.glob("index*.html"))
     pages = sorted(output.rglob("*.html"))
+    card_problems: dict[str, str | None] = {}
     for path in pages:
         relative = path.relative_to(output).as_posix()
         page = parse_page(path)
@@ -110,6 +138,21 @@ def verify(output: Path, siteurl: str) -> tuple[list[str], str]:
             errors.append(
                 f"{relative}: canonical links {page.canonicals}, expected [{expected_canonical!r}]"
             )
+
+        og_urls = page.open_graph.get("og:url", [])
+        if og_urls != [expected_canonical]:
+            errors.append(f"{relative}: og:url {og_urls}, expected [{expected_canonical!r}]")
+
+        # An advisory shows its own card; every other page shows the site card.
+        is_advisory = path.parent == output / "advisory"
+        card = f"social/{path.stem}.png" if is_advisory else "social/site.png"
+        og_images = page.open_graph.get("og:image", [])
+        if og_images != [f"{siteurl}/{card}"]:
+            errors.append(f"{relative}: og:image {og_images}, expected ['{siteurl}/{card}']")
+        if card not in card_problems:
+            card_problems[card] = card_problem(output / card)
+            if card_problems[card]:
+                errors.append(f"{card}: {card_problems[card]}")
 
         if path not in index_pages:
             continue
@@ -153,7 +196,8 @@ def verify(output: Path, siteurl: str) -> tuple[list[str], str]:
     summary = (
         f"Verified {output.relative_to(ROOT) if output.is_relative_to(ROOT) else output}: "
         f"{len(generated_slugs)} advisory pages, {len(index_pages)} index pages, "
-        f"{len(pages)} HTML pages and {len(feeds)} feeds on {siteurl}.\n"
+        f"{len(pages)} HTML pages, {len(card_problems)} link preview cards "
+        f"and {len(feeds)} feeds on {siteurl}.\n"
         f"Home page shows: {stats.total} advisories, {stats.severities['Critical']} critical, "
         f"{stats.severities['High']} high, latest {stats.latest_year} "
         f"({stats.disclosed} disclosed, {stats.embargoed} under embargo)."

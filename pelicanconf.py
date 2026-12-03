@@ -3,6 +3,14 @@ SITENAME = "Argus Proof of Possession"
 SITESUBTITLE = "Public Security Advisories"
 SITEURL = ""
 
+# Shown in link previews and search results for pages without their own summary.
+SITE_DESCRIPTION = (
+    "Public security advisories from Argus. Coordinated vulnerability "
+    "disclosures with findings, impact and remediation."
+)
+# Optional X account for the twitter:site tag, e.g. "@handle". Empty leaves the tag out.
+TWITTER_HANDLE = ""
+
 PATH = "content"
 
 # Each Markdown file under content/advisories/ becomes one advisory.
@@ -14,6 +22,20 @@ DEFAULT_LANG = "en"
 
 # --- Custom theme ---------------------------------------------------------
 THEME = "themes/argus"
+
+# Draws output/social/*.png, the images shown when a link is shared.
+PLUGIN_PATHS = ["plugins"]
+PLUGINS = ["social_cards"]
+
+# --- Favicon --------------------------------------------------------------
+# The same icon files byteray.co.uk serves, copied to the site root so that
+# /favicon.ico resolves for clients that never read the <link> tags.
+STATIC_PATHS = ["extra"]
+EXTRA_PATH_METADATA = {
+    "extra/favicon.ico": {"path": "favicon.ico"},
+    "extra/favicon.svg": {"path": "favicon.svg"},
+    "extra/apple-touch-icon.png": {"path": "apple-touch-icon.png"},
+}
 
 # Clean, dated URLs for each advisory, e.g. /advisory/2026-06-05-some-bug.html
 ARTICLE_URL = "advisory/{slug}.html"
