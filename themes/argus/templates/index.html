@@ -2,6 +2,7 @@
 
 {% block body %}
 {% set all_advisories = articles if articles else (articles_page.object_list if articles_page else []) %}
+{% set is_main_index = (page_name == 'index') %}
 
 <header class="hero">
     <div class="hero-eye"></div>
@@ -17,15 +18,15 @@
             {% elif sev.startswith('high') %}{% set ns.high = ns.high + 1 %}{% endif %}
         {% endfor %}
         <div class="hero-stats">
-            <div class="hero-stat">
+            <div class="hero-stat{% if is_main_index %} hero-stat-action{% endif %}"{% if is_main_index %} data-hero-filter="all" role="button" tabindex="0" title="Show all advisories"{% endif %}>
                 <div class="n" data-stat="total">{{ all_advisories|length }}</div>
                 <div class="l">Advisories</div>
             </div>
-            <div class="hero-stat">
+            <div class="hero-stat{% if is_main_index %} hero-stat-action{% endif %}"{% if is_main_index %} data-hero-filter="critical" role="button" tabindex="0" title="Filter by Critical severity"{% endif %}>
                 <div class="n" style="color:var(--sev-critical)" data-stat="critical">{{ ns.critical }}</div>
                 <div class="l">Critical</div>
             </div>
-            <div class="hero-stat">
+            <div class="hero-stat{% if is_main_index %} hero-stat-action{% endif %}"{% if is_main_index %} data-hero-filter="high" role="button" tabindex="0" title="Filter by High severity"{% endif %}>
                 <div class="n gold" data-stat="high">{{ ns.high }}</div>
                 <div class="l">High</div>
             </div>
@@ -37,7 +38,7 @@
     </div>
 </header>
 
-<section class="section">
+<section class="section" id="advisories">
     <div class="container-wide">
         {% if all_advisories %}
         {# Sort by date (newest first), then severity (critical first) #}
@@ -78,13 +79,125 @@
         {% set embargoed_pages = (embargoed|length + per_page - 1) // per_page %}
         {% set total_pages = disclosed_pages if disclosed_pages > embargoed_pages else embargoed_pages %}
 
-        <div class="advisory-split">
-            <div class="advisory-col">
+        {% if is_main_index %}
+        {# Build vendor/software buckets and disclosed severity counts for the explorer bar #}
+        {% set vmap = {} %}
+        {% set pmap = {} %}
+        {% set sc = namespace(critical=0, high=0, medium=0, low=0, info=0) %}
+        {% for article in all_advisories %}
+            {% set vname = (article.metadata.vendor or 'Other')|trim %}
+            {% set pname = (article.metadata.product or '')|trim %}
+            {% if vname in vmap %}
+                {% set _ = vmap.update({vname: vmap[vname] + 1}) %}
+            {% else %}
+                {% set _ = vmap.update({vname: 1}) %}
+                {% set _ = pmap.update({vname: []}) %}
+            {% endif %}
+            {% if pname and pname not in pmap[vname] %}
+                {% set _ = pmap[vname].append(pname) %}
+            {% endif %}
+            {% if (article.metadata.embargo or '')|lower != 'true' %}
+                {% set s = (article.metadata.severity or 'info')|lower|replace('/', ' ')|trim %}
+                {% set s = s.split(' ')[0] %}
+                {% if s == 'critical' %}{% set sc.critical = sc.critical + 1 %}
+                {% elif s == 'high' %}{% set sc.high = sc.high + 1 %}
+                {% elif s == 'medium' %}{% set sc.medium = sc.medium + 1 %}
+                {% elif s == 'low' %}{% set sc.low = sc.low + 1 %}
+                {% else %}{% set sc.info = sc.info + 1 %}{% endif %}
+            {% endif %}
+        {% endfor %}
+        {% set vendor_items = [] %}
+        {% for vname, vcount in vmap.items() %}
+            {% set prods = pmap[vname] %}
+            {% set label_ns = namespace(text=vname) %}
+            {% if prods %}
+                {% set base_ns = namespace(text=prods[0]) %}
+                {% for pr in prods %}
+                    {% if (pr|length) < (base_ns.text|length) %}
+                        {% set base_ns.text = pr %}
+                    {% endif %}
+                {% endfor %}
+                {% set base_prod = base_ns.text %}
+                {% set prefix_ns = namespace(all_match=true) %}
+                {% for pr in prods %}
+                    {% if not pr.lower().startswith(base_prod.lower()) %}
+                        {% set prefix_ns.all_match = false %}
+                    {% endif %}
+                {% endfor %}
+                {% if prefix_ns.all_match and not base_prod.lower().startswith(vname.lower()) and not vname.lower().startswith(base_prod.lower()) %}
+                    {% set label_ns.text = vname ~ ' · ' ~ base_prod %}
+                {% endif %}
+            {% endif %}
+            {% set _ = vendor_items.append({'name': vname, 'label': label_ns.text, 'count': vcount, 'sort_name': vname|lower}) %}
+        {% endfor %}
+        {% set vendor_items = vendor_items|sort(attribute='sort_name')|sort(attribute='count', reverse=true) %}
+
+        <div class="explorer" id="advisory-explorer" data-index-url="{{ SITEURL }}/advisories.json" data-site-url="{{ SITEURL }}" data-per-page="{{ per_page }}">
+            <div class="explorer-top">
+                <div class="explorer-heading">
+                    <span class="explorer-label">Browse by Software / Vendor</span>
+                    <span class="explorer-sub">{{ vendor_items|length }} projects</span>
+                </div>
+                <div class="explorer-search-wrap">
+                    <input type="search" id="explorer-search" class="explorer-search" placeholder="Search ID, CVE, title, product, or tag…" aria-label="Search advisories">
+                    <button type="button" id="explorer-reset" class="explorer-reset" hidden>Reset</button>
+                </div>
+            </div>
+
+            <div class="filter-pills" id="vendor-pills" role="group" aria-label="Filter by vendor or software">
+                <button type="button" class="filter-pill is-active" data-vendor="" aria-pressed="true">
+                    <span>All</span><span class="pill-count">{{ all_advisories|length }}</span>
+                </button>
+                {% for v in vendor_items %}
+                <button type="button" class="filter-pill" data-vendor="{{ v.name }}" aria-pressed="false">
+                    <span>{{ v.label }}</span><span class="pill-count">{{ v.count }}</span>
+                </button>
+                {% endfor %}
+            </div>
+
+            <div class="explorer-row">
+                <span class="explorer-label">Severity</span>
+                <div class="filter-pills filter-pills-sev" id="severity-pills" role="group" aria-label="Filter by severity">
+                    <button type="button" class="filter-pill is-active" data-severity="" aria-pressed="true">
+                        <span>All</span><span class="pill-count" data-sev-pill-count="all">{{ all_advisories|length }}</span>
+                    </button>
+                    <button type="button" class="filter-pill filter-pill-critical" data-severity="critical" aria-pressed="false">
+                        <span>Critical</span><span class="pill-count" data-sev-pill-count="critical">{{ sc.critical }}</span>
+                    </button>
+                    <button type="button" class="filter-pill filter-pill-high" data-severity="high" aria-pressed="false">
+                        <span>High</span><span class="pill-count" data-sev-pill-count="high">{{ sc.high }}</span>
+                    </button>
+                    <button type="button" class="filter-pill filter-pill-medium" data-severity="medium" aria-pressed="false">
+                        <span>Medium</span><span class="pill-count" data-sev-pill-count="medium">{{ sc.medium }}</span>
+                    </button>
+                    <button type="button" class="filter-pill filter-pill-low" data-severity="low" aria-pressed="false">
+                        <span>Low</span><span class="pill-count" data-sev-pill-count="low">{{ sc.low }}</span>
+                    </button>
+                    {% if sc.info %}
+                    <button type="button" class="filter-pill filter-pill-info" data-severity="info" aria-pressed="false">
+                        <span>Info</span><span class="pill-count" data-sev-pill-count="info">{{ sc.info }}</span>
+                    </button>
+                    {% endif %}
+                    {% if embargoed %}
+                    <button type="button" class="filter-pill filter-pill-embargo" data-severity="embargo" aria-pressed="false">
+                        <span>Under Embargo</span><span class="pill-count" data-sev-pill-count="embargo">{{ embargoed|length }}</span>
+                    </button>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="explorer-status" id="explorer-status" hidden aria-live="polite"></div>
+        </div>
+        {% endif %}
+
+        <div class="advisory-split" id="advisory-split">
+            <div class="advisory-col" id="disclosed-col">
                 <div class="advisory-col-head">
                     <h2>Disclosed</h2>
                     <span class="col-count" data-count="disclosed">{{ disclosed|length }}</span>
+                    {% if is_main_index %}<span class="col-count col-count-filtered" id="disclosed-filtered-count" hidden></span>{% endif %}
                 </div>
-                <ul class="advisory-list">
+                <ul class="advisory-list" id="disclosed-list">
                     {% for article in disclosed_page %}
                     {% set sevclass = (article.metadata.severity or 'info')|lower|replace('/', ' ')|truncate(20, true, '')|trim %}
                     {% set sevclass = sevclass.split(' ')[0] %}
@@ -100,7 +213,13 @@
                             {% if article.summary %}<p class="advisory-summary">{{ article.summary|striptags }}</p>{% endif %}
                             <div class="chips">
                                 {% if article.metadata.cve %}<span class="chip chip-cve">{{ article.metadata.cve }}</span>{% endif %}
-                                {% if article.metadata.vendor %}<span class="chip">{{ article.metadata.vendor }}{% if article.metadata.product %} / {{ article.metadata.product }}{% endif %}</span>{% endif %}
+                                {% if article.metadata.vendor %}
+                                    {% if is_main_index %}
+                                    <button type="button" class="chip chip-vendor" data-filter-vendor="{{ article.metadata.vendor }}">{{ article.metadata.vendor }}{% if article.metadata.product %} / {{ article.metadata.product }}{% endif %}</button>
+                                    {% else %}
+                                    <span class="chip">{{ article.metadata.vendor }}{% if article.metadata.product %} / {{ article.metadata.product }}{% endif %}</span>
+                                    {% endif %}
+                                {% endif %}
                                 {% for tag in article.tags %}<a class="chip" href="{{ SITEURL }}/{{ tag.url }}">#{{ tag }}</a>{% endfor %}
                             </div>
                         </div>
@@ -112,14 +231,15 @@
                 </ul>
             </div>
 
-            <div class="advisory-split-divider"></div>
+            <div class="advisory-split-divider" id="advisory-split-divider"></div>
 
-            <div class="advisory-col">
+            <div class="advisory-col" id="embargoed-col">
                 <div class="advisory-col-head">
                     <h2>Under Embargo</h2>
                     <span class="col-count" data-count="embargoed">{{ embargoed|length }}</span>
+                    {% if is_main_index %}<span class="col-count col-count-filtered" id="embargoed-filtered-count" hidden></span>{% endif %}
                 </div>
-                <ul class="advisory-list">
+                <ul class="advisory-list" id="embargoed-list">
                     {% for article in embargoed_page %}
                     <li class="advisory-row">
                         <div class="advisory-meta">
@@ -132,7 +252,13 @@
                             <h3 class="advisory-title"><a href="{{ SITEURL }}/{{ article.url }}">{{ article.title }}</a></h3>
                             {% if article.summary %}<p class="advisory-summary">{{ article.summary|striptags }}</p>{% endif %}
                             <div class="chips">
-                                {% if article.metadata.vendor %}<span class="chip">{{ article.metadata.vendor }}{% if article.metadata.product %} / {{ article.metadata.product }}{% endif %}</span>{% endif %}
+                                {% if article.metadata.vendor %}
+                                    {% if is_main_index %}
+                                    <button type="button" class="chip chip-vendor" data-filter-vendor="{{ article.metadata.vendor }}">{{ article.metadata.vendor }}{% if article.metadata.product %} / {{ article.metadata.product }}{% endif %}</button>
+                                    {% else %}
+                                    <span class="chip">{{ article.metadata.vendor }}{% if article.metadata.product %} / {{ article.metadata.product }}{% endif %}</span>
+                                    {% endif %}
+                                {% endif %}
                             </div>
                         </div>
                     </li>
@@ -148,7 +274,7 @@
         {% endif %}
 
         {% if total_pages > 1 %}
-        <nav class="pagination">
+        <nav class="pagination" id="static-pagination">
             {% if page_num > 1 %}
             {% set prev_num = page_num - 1 %}
             {% set prev_url = (SITEURL ~ '/') if prev_num == 1 else (SITEURL ~ '/index' ~ prev_num ~ '.html') %}
@@ -161,6 +287,15 @@
             {% endif %}
         </nav>
         {% endif %}
+        {% if is_main_index %}
+        <nav class="pagination" id="explorer-pagination" hidden></nav>
+        {% endif %}
     </div>
 </section>
+{% endblock %}
+
+{% block scripts %}
+{% if page_name == 'index' %}
+<script defer src="{{ SITEURL }}/theme/js/explorer.js?v=1"></script>
+{% endif %}
 {% endblock %}

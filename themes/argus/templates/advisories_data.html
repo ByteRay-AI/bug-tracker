@@ -1,0 +1,39 @@
+{%- set critical = [] -%}
+{%- set high = [] -%}
+{%- set medium = [] -%}
+{%- set low = [] -%}
+{%- set info = [] -%}
+{%- for article in articles -%}
+    {%- set sev = (article.metadata.severity or 'info')|lower|replace('/', ' ')|trim -%}
+    {%- set sev = sev.split(' ')[0] -%}
+    {%- if sev == 'critical' -%}{%- set _ = critical.append(article) -%}
+    {%- elif sev == 'high' -%}{%- set _ = high.append(article) -%}
+    {%- elif sev == 'medium' -%}{%- set _ = medium.append(article) -%}
+    {%- elif sev == 'low' -%}{%- set _ = low.append(article) -%}
+    {%- else -%}{%- set _ = info.append(article) -%}{%- endif -%}
+{%- endfor -%}
+{%- set by_severity = critical + high + medium + low + info -%}
+{%- set sorted_advisories = by_severity|sort(attribute='date', reverse=true) -%}
+[
+{%- for article in sorted_advisories %}
+{%- set is_embargo = (article.metadata.embargo or '')|lower == 'true' %}
+{%- set sev_raw = '' if is_embargo else (article.metadata.severity or 'Info') %}
+{%- set sev_class = 'info' if is_embargo else (sev_raw|lower|replace('/', ' ')|truncate(20, true, '')|trim).split(' ')[0] %}
+{
+  "advisory": {{ (article.metadata.advisory or '')|tojson }},
+  "title": {{ (article.title|striptags|trim)|tojson }},
+  "url": {{ article.url|tojson }},
+  "date": {{ (article.date|strftime('%Y-%m-%d'))|tojson }},
+  "dateIso": {{ article.date.isoformat()|tojson }},
+  "severity": {{ sev_raw|tojson }},
+  "sevClass": {{ sev_class|tojson }},
+  "state": {{ (article.metadata.state or '')|tojson }},
+  "embargo": {{ is_embargo|tojson }},
+  "vendor": {{ (article.metadata.vendor or '')|tojson }},
+  "product": {{ (article.metadata.product or '')|tojson }},
+  "cve": {{ ('' if is_embargo else (article.metadata.cve or ''))|tojson }},
+  "summary": {{ ((article.summary|striptags|trim) if article.summary else '')|tojson }},
+  "tags": [{% if not is_embargo %}{% for tag in article.tags %}[{{ (tag.name|string)|tojson }}, {{ tag.url|tojson }}]{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}]
+}{% if not loop.last %},{% endif %}
+{%- endfor %}
+]

@@ -41,5 +41,18 @@ SOCIAL = ()
 
 DEFAULT_PAGINATION = 25
 
+# Emit a single JSON manifest of all published advisories for client-side
+# vendor/severity filtering on the home page across all pages.
+DIRECT_TEMPLATES = [
+    "index",
+    "tags",
+    "categories",
+    "authors",
+    "archives",
+    "advisories_data",
+]
+ADVISORIES_DATA_SAVE_AS = "advisories.json"
+ADVISORIES_DATA_URL = "advisories.json"
+
 # Uncomment following line if you want document-relative URLs when developing
 # RELATIVE_URLS = True
