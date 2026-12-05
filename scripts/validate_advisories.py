@@ -18,6 +18,10 @@ ADVISORY_RE = re.compile(r"BYTERAY-(\d{4})-(\d{4})\Z")
 LEGACY_RE = re.compile(r"adv-(\d+)\Z")
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?\Z")
 COMMITMENT_RE = re.compile(r"sha256:[0-9a-f]{64}\Z")
+COMMIT_HASH_RE = re.compile(r"\b[0-9a-f]{7,40}\b")
+UNPINNED_VERSION_RE = re.compile(
+    r"\b(?:master|main|head|latest|prior to fix|tbd|unknown)\b", re.IGNORECASE
+)
 
 WITHHELD = "[WITHHELD UNTIL DISCLOSURE]"
 EMBARGO_SUMMARY = "Technical details are withheld during coordinated disclosure."
@@ -225,6 +229,15 @@ def validate_base(
     status = metadata.get("status")
     if status and advisory.embargoed:
         error(errors, advisory, "Status and Embargo must not be used together")
+
+    for field in ("affected", "fixed"):
+        value = metadata.get(field, "")
+        if value and UNPINNED_VERSION_RE.search(value) and not COMMIT_HASH_RE.search(value):
+            error(
+                errors,
+                advisory,
+                f"{field.title()} must pin a version or commit hash instead of {value!r}",
+            )
 
 
 def validate_embargo(advisory: Advisory, errors: list[str]) -> None:
